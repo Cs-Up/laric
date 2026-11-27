@@ -1,0 +1,106 @@
+# Local development environment.
+#
+#   docker compose up                start the app, queue worker, MySQL and Mailpit
+#   docker compose run --rm node     rebuild the frontend assets in public/build
+#
+# The app reads your normal .env. The settings below only override what has to
+# be different inside Docker (database host, mail host and the app's URL).
+
+x-app-environment: &app-environment
+    APP_URL: "http://localhost:${APP_PORT:-8080}"
+    DB_CONNECTION: mysql
+    DB_HOST: mysql
+    DB_PORT: 3306
+    DB_USERNAME: root
+    DB_PASSWORD: "${DB_PASSWORD:-root}"
+    MAIL_MAILER: smtp
+    MAIL_HOST: mailpit
+    MAIL_PORT: 1025
+
+x-app: &app
+    build:
+        context: ./docker/app
+        # Use your machine's network while building, so downloading the PHP
+        # extensions doesn't depend on Docker's build network and DNS.
+        network: host
+    # Run as your own user so files the app writes (logs, caches) stay yours.
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    volumes:
+        - .:/var/www/html
+    environment: *app-environment
+    depends_on:
+        mysql:
+            condition: service_healthy
+
+services:
+    app:
+        <<: *app
+        # Installs dependencies if needed, migrates (and seeds a new database), then serves.
+        entrypoint: ["entrypoint.sh"]
+        command: ["php", "artisan", "serve", "--host=0.0.0.0", "--port=8000", "--no-reload"]
+        environment:
+            <<: *app-environment
+            # Several PHP workers so Filament's parallel requests don't queue up.
+            PHP_CLI_SERVER_WORKERS: 4
+        ports:
+            - "127.0.0.1:${APP_PORT:-8080}:8000"
+        healthcheck:
+            test: ["CMD", "php", "-r", "exit(@file_get_contents('http://127.0.0.1:8000/up') === false ? 1 : 0);"]
+            interval: 5s
+            timeout: 5s
+            retries: 3
+            # The first start can take a while (composer install, migrations).
+            start_period: 300s
+
+    queue:
+        <<: *app
+        # queue:listen reloads your code for every job, so changes apply without a restart.
+        command: ["php", "artisan", "queue:listen", "--queue=long,default"]
+        depends_on:
+            app:
+                condition: service_healthy
+
+    mysql:
+        image: mysql:8.4
+        environment:
+            MYSQL_ROOT_PASSWORD: "${DB_PASSWORD:-root}"
+            MYSQL_DATABASE: "${DB_DATABASE:-laric}"
+        ports:
+            - "127.0.0.1:${FORWARD_DB_PORT:-3306}:3306"
+        volumes:
+            - mysql-data:/var/lib/mysql
+        configs:
+            - source: create-testing-database
+              target: /docker-entrypoint-initdb.d/create-testing-database.sql
+        healthcheck:
+            test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+            interval: 5s
+            timeout: 5s
+            retries: 20
+            start_period: 30s
+
+    mailpit:
+        image: axllent/mailpit
+        ports:
+            - "127.0.0.1:${FORWARD_MAILPIT_DASHBOARD_PORT:-8025}:8025"
+
+    node:
+        image: node:22-alpine
+        # Only runs when called explicitly: docker compose run --rm node
+        profiles: [tools]
+        user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+        working_dir: /var/www/html
+        volumes:
+            - .:/var/www/html
+        environment:
+            HOME: /tmp
+        command: ["sh", "-c", "npm ci && npm run build"]
+
+configs:
+    # Runs once, when the MySQL volume is first created. The test suite uses this
+    # database (DB_DATABASE in .env.testing).
+    create-testing-database:
+        content: "CREATE DATABASE IF NOT EXISTS `svb1_testing`;"
+
+volumes:
+    mysql-data:
