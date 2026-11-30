@@ -2,7 +2,7 @@
 
 LARIc® is released as open-source software under the European Union Public Licence (EUPL), version 1.2.
 
-Copyright © Cs Up Optimalisatie met Digitalisatie B.V.
+Copyright and Intellectual Propperty © Cs Up Optimalisatie met Digitalisatie B.V. Jeroen den Hollander
 
 The full licence text is available in the LICENSE file.
 The software is made available under the terms and conditions of the EUPL 1.2. The full licence text is provided in the LICENSE file. https://github.com/Cs-Up/laric/blob/main/eupl_v1.2_0.pdf 
